@@ -1,0 +1,12 @@
+{
+  "rules": {
+    "leaderboard": {
+      ".indexOn": ["bestLandPct"],
+      "$uid": {
+        ".read": true,
+        ".write": "auth != null && auth.uid == $uid",
+        ".validate": "newData.hasChildren(['displayName', 'bestLandPct']) && newData.child('displayName').isString() && newData.child('displayName').val().length >= 1 && newData.child('displayName').val().length <= 40 && newData.child('bestLandPct').isNumber() && newData.child('bestLandPct').val() > 0 && newData.child('bestLandPct').val() <= 100"
+      }
+    }
+  }
+}
