@@ -21,6 +21,18 @@ body{color:#ffffff;font-family:"JetBrains Mono",ui-monospace,SFMono-Regular,Menl
 #pw-bar{flex:0 0 auto;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;background:#081b33}
 #pw-hidden{display:none}
 #bloggerHidden{display:none}
+#pb-barm,#pb-bard,#pb-mid{overflow:hidden}
+@media (max-width:767px){
+  #pw-fallback{display:none !important}
+  #pb-bard,#pb-mid{display:none !important}
+  #pb-barm{height:50px;width:320px;max-width:100%}
+  #pw-bar{flex:0 0 50px;height:50px;justify-content:center}
+}
+@media (min-width:768px){
+  #pb-barm{display:none !important}
+  #pb-bard{height:60px;width:468px;max-width:100%}
+  #pb-mid{height:250px;width:300px;max-width:100%}
+}
 ]]></b:skin>
 
 <b:template-skin><![CDATA[
