@@ -517,18 +517,14 @@ body {
 </div>
 
 <script>
-// ---- Settings: fill in the Firebase web app values from the Firebase console to turn on the global leaderboard ----
+// ---- Settings: paste the Firebase values from the Firebase console to turn on the global leaderboard ----
 // Leave the values empty and the game still runs; the leaderboard stays off.
+// On the Blogger page the theme sends these two values to the game, so the box can stay empty here.
 window.CONFIG = {
   firebase: {
     apiKey: '',
-    authDomain: '',
-    projectId: '',
-    storageBucket: '',
-    messagingSenderId: '',
-    appId: '',
+    databaseURL: '',
   },
-  firestoreDatabaseId: '(default)',
 };
 
 (() => {
@@ -4202,7 +4198,7 @@ function renderGameModals(hud) {
 }
 
 // ---- Score sync: pending record queue, flush to the cloud, auth and retry hooks (classic script) ----
-// window.LB is the shared stub. The Firebase module (lb-cloud.js) fills in the cloud methods later.
+// window.LB is the shared stub. The cloud block further down fills in the cloud methods.
 window.LB = window.LB || {
   available: false,
   user: null,
@@ -4346,7 +4342,7 @@ async function handleSignIn() {
     lbState.signingIn = false;
     await flushPendingRecord();
   } catch (_) {
-    lbState.signInError = 'Sign-in was cancelled or blocked. Try again to publish your score.';
+    lbState.signInError = 'Could not sign in right now. Try again to publish your score.';
   } finally {
     lbState.signingIn = false;
     renderLeaderboard();
@@ -4566,7 +4562,7 @@ function renderLeaderboard() {
     identity = `<span>Commander: <b>${esc(playerNameFor(user))}</b></span>${rankPart}`;
   } else {
     identity = `<span class="lb-muted">${LB.available
-      ? 'Sign in with Google to save your all-time record globally.'
+      ? 'Sign in to save your all-time record globally.'
       : 'Global sign-in is not set up on this copy yet.'}</span>`;
   }
 
@@ -4590,7 +4586,7 @@ function renderLeaderboard() {
   const banner = lbState.banner
     || lbState.signInError
     || (!user && LB.available && LB.authReady
-      ? 'Sign in with Google to save your record and jump to your rank.'
+      ? 'Sign in to save your record and jump to your rank.'
       : '');
 
   const toolbar = `<div class="lb-toolbar">
@@ -4684,8 +4680,7 @@ function initLeaderboardUi() {
   });
 }
 
-const CLOUD_MODULE_SRC = "// ---- Cloud leaderboard (Firebase Auth + Cloud Firestore), loaded as its own module ----\n// The game still works if this module cannot load; window.LB.available stays false.\nimport { initializeApp } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';\nimport {\n  getAuth, GoogleAuthProvider, onAuthStateChanged, signInWithPopup, signOut,\n} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';\nimport {\n  collection, doc, getCountFromServer, getDocFromServer, getDocsFromServer, getFirestore,\n  limit, orderBy, query, serverTimestamp, setDoc, startAfter, Timestamp, updateDoc, where,\n} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';\n\n// Firebase web app settings come from the CONFIG object (see config.js). Empty values keep the leaderboard off.\nconst FIREBASE_CONFIG = window.CONFIG.firebase;\nconst DB_ID = window.CONFIG.firestoreDatabaseId || '(default)';\n\nconst COLLECTION_PATH = 'leaderboard';\nconst PAGE_SIZE = 20;\nconst { sanitizeDisplayName, shouldReplaceBestRecord, sortLeaderboardEntries } = window.PWW;\n\n// window.LB is created by lb-sync.js before this module runs; it is shared with the game UI.\nconst LB = window.LB;\nLB.pageSize = PAGE_SIZE;\n\nlet db = null;\nlet auth = null;\nlet provider = null;\n\nfunction isConfigured() {\n  return ['apiKey', 'authDomain', 'projectId', 'appId'].every((k) => {\n    const v = FIREBASE_CONFIG[k];\n    return typeof v === 'string' && v.trim().length > 0;\n  });\n}\n\nfunction withTimeout(promise, ms = 9000) {\n  if (navigator.onLine === false) return Promise.reject(new Error('offline'));\n  return new Promise((resolve, reject) => {\n    const timer = setTimeout(() => reject(new Error('timeout')), ms);\n    promise.then((v) => { clearTimeout(timer); resolve(v); }, (e) => { clearTimeout(timer); reject(e); });\n  });\n}\n\nfunction isMissingIndex(err) {\n  const msg = String(err && err.message || err).toLowerCase();\n  return (err && err.code === 'failed-precondition') || msg.includes('requires an index');\n}\n\nfunction toEntry(snap) {\n  const data = snap.data();\n  const bestLandPct = Number(data.bestLandPct);\n  if (!Number.isFinite(bestLandPct) || bestLandPct \u003c= 0 || bestLandPct > 100) return null;\n  const ts = data.achievedAt instanceof Timestamp ? data.achievedAt.toMillis() : Number(data.achievedAt) || 0;\n  return {\n    uid: String(data.uid || snap.id),\n    displayName: sanitizeDisplayName(typeof data.displayName === 'string' ? data.displayName : 'Commander'),\n    bestLandPct,\n    startingNationName: String(data.startingNationName || 'Unknown').slice(0, 64),\n    startingNationCode: String(data.startingNationCode || 'XX').toUpperCase().slice(0, 4),\n    achievedAtMs: ts,\n  };\n}\n\nasync function runPageQuery(build, pageSize) {\n  try {\n    return await withTimeout(getDocsFromServer(query(...build(true))));\n  } catch (err) {\n    if (isMissingIndex(err)) return withTimeout(getDocsFromServer(query(...build(false))));\n    throw err;\n  }\n}\n\nfunction toPage(snap, pageSize, startRank) {\n  const docs = snap.docs;\n  const hasMore = docs.length > pageSize;\n  const pageDocs = hasMore ? docs.slice(0, pageSize) : docs;\n  const entries = pageDocs.map(toEntry).filter((e) => e !== null);\n  return { entries: sortLeaderboardEntries(entries), nextCursor: hasMore ? pageDocs[pageDocs.length - 1] : null, hasMore, startRank };\n}\n\nLB.fetchPage = async function (pageSize = PAGE_SIZE, cursor = null, startRank = 1) {\n  const colRef = collection(db, COLLECTION_PATH);\n  const snap = await runPageQuery((withTie) => [\n    colRef,\n    where('bestLandPct', '>', 0),\n    where('bestLandPct', '\u003c=', 100),\n    orderBy('bestLandPct', 'desc'),\n    ...(withTie ? [orderBy('achievedAt', 'asc')] : []),\n    ...(cursor ? [startAfter(cursor)] : []),\n    limit(pageSize + 1),\n  ], pageSize);\n  return toPage(snap, pageSize, startRank);\n};\n\nLB.fetchSliceFromScore = async function (maxPct, pageSize = PAGE_SIZE, startRank = 1) {\n  const colRef = collection(db, COLLECTION_PATH);\n  const snap = await runPageQuery((withTie) => [\n    colRef,\n    where('bestLandPct', '>', 0),\n    where('bestLandPct', '\u003c=', maxPct),\n    orderBy('bestLandPct', 'desc'),\n    ...(withTie ? [orderBy('achievedAt', 'asc')] : []),\n    limit(pageSize + 1),\n  ], pageSize);\n  return toPage(snap, pageSize, startRank);\n};\n\nLB.fetchMyEntry = async function (uid) {\n  const snap = await withTimeout(getDocFromServer(doc(db, COLLECTION_PATH, uid)));\n  if (!snap.exists()) return null;\n  return toEntry(snap);\n};\n\nLB.fetchMyRank = async function (uid) {\n  const entry = await LB.fetchMyEntry(uid);\n  if (!entry) return { entry: null, rank: null, higherCount: 0 };\n  const colRef = collection(db, COLLECTION_PATH);\n  let higherCount = 0;\n  let earlierTies = 0;\n  if (entry.bestLandPct \u003c 100) {\n    const c = await withTimeout(getCountFromServer(query(colRef,\n      where('bestLandPct', '>', entry.bestLandPct), where('bestLandPct', '\u003c=', 100))));\n    higherCount = c.data().count;\n  }\n  const ties = await withTimeout(getDocsFromServer(query(colRef,\n    where('bestLandPct', '==', entry.bestLandPct), limit(100))));\n  for (const d of ties.docs) {\n    if (d.id === uid) continue;\n    const p = toEntry(d);\n    if (p && p.achievedAtMs > 0 && entry.achievedAtMs > 0 && p.achievedAtMs \u003c entry.achievedAtMs) earlierTies++;\n  }\n  return { entry, rank: higherCount + earlierTies + 1, higherCount };\n};\n\nLB.submitBest = async function (user, candidate) {\n  if (!Number.isFinite(candidate.bestLandPct) || candidate.bestLandPct \u003c= 0 || candidate.bestLandPct > 100) {\n    return { outcome: 'invalid', cloudBestPct: 0 };\n  }\n  const docRef = doc(db, COLLECTION_PATH, user.uid);\n  const existing = await LB.fetchMyEntry(user.uid);\n  if (existing && !shouldReplaceBestRecord(existing.bestLandPct, candidate.bestLandPct)) {\n    return { outcome: 'kept_existing', cloudBestPct: existing.bestLandPct };\n  }\n  const payload = {\n    displayName: sanitizeDisplayName(user.displayName, user.email),\n    bestLandPct: candidate.bestLandPct,\n    startingNationName: candidate.startingNationName.trim().slice(0, 64) || 'Unknown',\n    startingNationCode: String(candidate.startingNationCode || '').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 4) || 'XX',\n    achievedAt: serverTimestamp(),\n    updatedAt: serverTimestamp(),\n  };\n  if (!existing) {\n    await withTimeout(setDoc(docRef, { uid: user.uid, ...payload }));\n    return { outcome: 'created', cloudBestPct: candidate.bestLandPct };\n  }\n  await withTimeout(updateDoc(docRef, payload));\n  return { outcome: 'updated', cloudBestPct: candidate.bestLandPct };\n};\n\nLB.signIn = async function () {\n  if (!LB.available) throw new Error('not configured');\n  const cred = await signInWithPopup(auth, provider);\n  return cred.user;\n};\n\nLB.signOut = async function () {\n  if (LB.available) await signOut(auth);\n};\n\ntry {\n  if (isConfigured()) {\n    const app = initializeApp(FIREBASE_CONFIG);\n    db = getFirestore(app, DB_ID);\n    auth = getAuth(app);\n    provider = new GoogleAuthProvider();\n    provider.setCustomParameters({ prompt: 'select_account' });\n    LB.available = true;\n    onAuthStateChanged(auth, (user) => {\n      LB.user = user;\n      LB.authReady = true;\n      LB.notify();\n    });\n  } else {\n    LB.authReady = true;\n    LB.notify();\n  }\n} catch (_) {\n  LB.available = false;\n  LB.authReady = true;\n  LB.notify();\n}\n";
-// ---- Startup: wire the buttons, fill ad slots, start the game, then load the cloud leaderboard module ----
+// ---- Startup: wire the buttons, fill ad slots, start the game, then start the cloud leaderboard ----
 function fillAdSlots() {
   document.querySelectorAll('template[id^="ad"]').forEach((tpl) => {
     if (tpl.content.textContent.includes('PASTE')) return;
@@ -4696,19 +4691,280 @@ function fillAdSlots() {
   });
 }
 
-function loadCloudModule() {
-  const fail = () => {
-    LB.available = false;
-    LB.authReady = true;
-    LB.notify();
-  };
-  try {
-    const url = URL.createObjectURL(new Blob([CLOUD_MODULE_SRC], { type: 'text/javascript' }));
-    import(url).catch(fail);
-  } catch (_) {
-    fail();
+// ---- Cloud leaderboard: Firebase Realtime Database over REST, with anonymous player sign-in (classic script) ----
+// Each player's best record lives at lb/<player id> with n (name, up to 14 characters), s (best land %),
+// and optional nat / nc (starting nation). Anyone can read the board; only a player can write their own row.
+// The game works with no settings: the leaderboard then shows "not connected".
+const startLeaderboardCloud = (function () {
+  const LB = window.LB;
+  const { sanitizeDisplayName, shouldReplaceBestRecord, sortLeaderboardEntries } = window.PWW;
+  const SESSION_KEY = 'pixel_world_war_lb_session_v1';
+  const FETCH_CAP = 5000; // the board reads at most this many top rows in one request
+  const TIMEOUT_MS = 9000;
+
+  let apiKey = '';
+  let dbBase = '';
+  let configured = false;
+  let idToken = '';
+  let idTokenExpiresAt = 0;
+  let refreshToken = '';
+  let sessionUid = '';
+
+  function displayNameFor(uid) {
+    return `Commander ${String(uid).slice(-4).toUpperCase()}`;
   }
-}
+
+  function currentUser() {
+    return sessionUid ? { uid: sessionUid, displayName: displayNameFor(sessionUid) } : null;
+  }
+
+  function request(url, options = {}) {
+    if (navigator.onLine === false) return Promise.reject(new Error('offline'));
+    const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = setTimeout(() => { if (ctrl) ctrl.abort(); }, TIMEOUT_MS);
+    return fetch(url, { ...options, signal: ctrl ? ctrl.signal : undefined })
+      .then(async (res) => {
+        const text = await res.text();
+        if (!res.ok) {
+          const err = new Error(`request failed (${res.status})`);
+          err.status = res.status;
+          throw err;
+        }
+        try { return text ? JSON.parse(text) : null; } catch (_) { return null; }
+      })
+      .finally(() => clearTimeout(timer));
+  }
+
+  function readStoredSession() {
+    try {
+      const raw = localStorage.getItem(SESSION_KEY);
+      const s = raw ? JSON.parse(raw) : null;
+      return s && typeof s.uid === 'string' && typeof s.refreshToken === 'string' ? s : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function storeSession() {
+    try {
+      localStorage.setItem(SESSION_KEY, JSON.stringify({ uid: sessionUid, refreshToken }));
+    } catch (_) {
+      // Storage is blocked: the player stays signed in until the page is closed.
+    }
+  }
+
+  function clearSession() {
+    idToken = '';
+    idTokenExpiresAt = 0;
+    refreshToken = '';
+    sessionUid = '';
+    try { localStorage.removeItem(SESSION_KEY); } catch (_) { /* nothing stored */ }
+  }
+
+  function applyTokens(data, fallbackUid) {
+    idToken = data.idToken || data.id_token || '';
+    const expiresIn = Number(data.expiresIn || data.expires_in) || 3600;
+    idTokenExpiresAt = Date.now() + expiresIn * 1000 - 60000;
+    refreshToken = data.refreshToken || data.refresh_token || refreshToken;
+    sessionUid = data.localId || data.user_id || fallbackUid || sessionUid;
+    storeSession();
+  }
+
+  async function anonymousSignUp() {
+    const data = await request(
+      `https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=${encodeURIComponent(apiKey)}`,
+      { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ returnSecureToken: true }) },
+    );
+    applyTokens(data || {}, '');
+  }
+
+  async function refreshIdToken() {
+    const body = new URLSearchParams({ grant_type: 'refresh_token', refresh_token: refreshToken }).toString();
+    const data = await request(
+      `https://securetoken.googleapis.com/v1/token?key=${encodeURIComponent(apiKey)}`,
+      { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body },
+    );
+    applyTokens(data || {}, sessionUid);
+  }
+
+  // Returns a fresh login token for the player, creating an anonymous player when there is none.
+  async function getIdToken() {
+    if (idToken && Date.now() < idTokenExpiresAt) return idToken;
+    const before = sessionUid;
+    if (refreshToken) {
+      try {
+        await refreshIdToken();
+      } catch (err) {
+        // A 4xx answer means the stored login was rejected; anything else (network) keeps it for later.
+        if (!(err && err.status >= 400 && err.status < 500)) throw err;
+        clearSession();
+        await anonymousSignUp();
+      }
+    } else {
+      await anonymousSignUp();
+    }
+    if (sessionUid !== before) {
+      LB.user = currentUser();
+      LB.notify();
+    }
+    return idToken;
+  }
+
+  function toEntry(uid, raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    const bestLandPct = Number(raw.s);
+    if (!Number.isFinite(bestLandPct) || bestLandPct <= 0 || bestLandPct > 100) return null;
+    return {
+      uid: String(uid),
+      displayName: sanitizeDisplayName(typeof raw.n === 'string' ? raw.n : 'Commander'),
+      bestLandPct,
+      startingNationName: typeof raw.nat === 'string' && raw.nat ? raw.nat.slice(0, 64) : 'Unknown',
+      startingNationCode: typeof raw.nc === 'string' && raw.nc ? raw.nc.toUpperCase().slice(0, 4) : 'XX',
+      achievedAtMs: 0,
+    };
+  }
+
+  function toSortedEntries(data) {
+    if (!data || typeof data !== 'object') return [];
+    const list = [];
+    for (const uid of Object.keys(data)) {
+      const entry = toEntry(uid, data[uid]);
+      if (entry) list.push(entry);
+    }
+    return sortLeaderboardEntries(list);
+  }
+
+  // The top rows by score, highest first, using the server-side index on s.
+  async function fetchTop(count) {
+    const limit = Math.max(1, Math.min(FETCH_CAP, count));
+    const url = `${dbBase}/lb.json?orderBy=${encodeURIComponent('"s"')}&limitToLast=${limit}`;
+    return toSortedEntries(await request(url));
+  }
+
+  // Cursors are absolute positions in the sorted board, so a cursor can be passed back for the next page.
+  LB.fetchPage = async function (pageSize = 20, cursor = null, startRank = 1) {
+    const off = Math.max(0, Number(cursor) || 0);
+    const list = await fetchTop(off + pageSize + 1);
+    const hasMore = list.length > off + pageSize;
+    return {
+      entries: list.slice(off, off + pageSize),
+      nextCursor: hasMore ? off + pageSize : null,
+      hasMore,
+      startRank,
+    };
+  };
+
+  // Rows that start at the player's place: the cursor is the number of rows above them.
+  LB.fetchSliceFromScore = async function (maxPct, pageSize = 20, startRank = 1) {
+    return LB.fetchPage(pageSize, Math.max(0, startRank - 1), startRank);
+  };
+
+  LB.fetchMyEntry = async function (uid) {
+    const raw = await request(`${dbBase}/lb/${encodeURIComponent(uid)}.json`);
+    return toEntry(uid, raw);
+  };
+
+  LB.fetchMyRank = async function (uid) {
+    const entry = await LB.fetchMyEntry(uid);
+    if (!entry) return { entry: null, rank: null, higherCount: 0 };
+    // Every row at or above the player's score, then count the ones that rank ahead.
+    const url = `${dbBase}/lb.json?orderBy=${encodeURIComponent('"s"')}&startAt=${entry.bestLandPct}`;
+    const data = (await request(url)) || {};
+    let higherCount = 0;
+    let tiesAhead = 0;
+    for (const key of Object.keys(data)) {
+      if (key === uid) continue;
+      const other = toEntry(key, data[key]);
+      if (!other) continue;
+      if (other.bestLandPct > entry.bestLandPct) higherCount += 1;
+      else if (other.bestLandPct === entry.bestLandPct && other.uid.localeCompare(uid) < 0) tiesAhead += 1;
+    }
+    return { entry, rank: higherCount + tiesAhead + 1, higherCount };
+  };
+
+  LB.submitBest = async function (user, candidate) {
+    if (!Number.isFinite(candidate.bestLandPct) || candidate.bestLandPct <= 0 || candidate.bestLandPct > 100) {
+      return { outcome: 'invalid', cloudBestPct: 0 };
+    }
+    const existing = await LB.fetchMyEntry(user.uid);
+    if (existing && !shouldReplaceBestRecord(existing.bestLandPct, candidate.bestLandPct)) {
+      return { outcome: 'kept_existing', cloudBestPct: existing.bestLandPct };
+    }
+    const payload = {
+      n: String(user.displayName || displayNameFor(user.uid)).slice(0, 14),
+      s: candidate.bestLandPct,
+      nat: String(candidate.startingNationName || '').trim().slice(0, 64) || 'Unknown',
+      nc: String(candidate.startingNationCode || '').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 4) || 'XX',
+    };
+    const token = await getIdToken();
+    await request(`${dbBase}/lb/${encodeURIComponent(user.uid)}.json?auth=${encodeURIComponent(token)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    return { outcome: existing ? 'updated' : 'created', cloudBestPct: candidate.bestLandPct };
+  };
+
+  LB.signIn = async function () {
+    if (!LB.available) throw new Error('not configured');
+    await getIdToken();
+    return currentUser();
+  };
+
+  LB.signOut = async function () {
+    clearSession();
+  };
+
+  function normalizeApiKey(v) {
+    const s = String(v || '').trim();
+    return /^[A-Za-z0-9_-]{20,80}$/.test(s) ? s : '';
+  }
+
+  function normalizeDbUrl(v) {
+    const s = String(v || '').trim().replace(/\/+$/, '');
+    return /^https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)*\.(firebaseio\.com|firebasedatabase\.app)$/i.test(s) ? s : '';
+  }
+
+  function configure(cfg) {
+    if (configured) return;
+    const key = normalizeApiKey(cfg.apiKey);
+    const base = normalizeDbUrl(cfg.databaseURL);
+    if (!key || !base) return;
+    apiKey = key;
+    dbBase = base;
+    configured = true;
+    const stored = readStoredSession();
+    if (stored) {
+      sessionUid = stored.uid;
+      refreshToken = stored.refreshToken;
+    }
+    LB.available = true;
+    LB.authReady = true;
+    LB.user = currentUser();
+    LB.notify();
+  }
+
+  // The Blogger theme sends the settings to the game frame; only the embedding page counts.
+  function onParentMessage(e) {
+    if (window.parent === window || e.source !== window.parent) return;
+    const d = e.data;
+    if (!d || typeof d !== 'object' || d.type !== 'pw-firebase-config') return;
+    configure({ apiKey: d.apiKey, databaseURL: d.databaseURL });
+  }
+
+  return function startLeaderboardCloud() {
+    window.addEventListener('message', onParentMessage);
+    configure((window.CONFIG && window.CONFIG.firebase) || {});
+    if (!configured) {
+      LB.available = false;
+      LB.authReady = true;
+      LB.notify();
+    }
+    if (window.parent !== window) {
+      try { window.parent.postMessage({ type: 'pw-game-ready' }, '*'); } catch (_) { /* no parent to tell */ }
+    }
+  };
+})();
 
 (function startGame() {
   initLeaderboardSync();
@@ -4723,7 +4979,7 @@ function loadCloudModule() {
   fillAdSlots();
   bootGame();
   syncHud();
-  loadCloudModule();
+  startLeaderboardCloud();
 })();
 
 </script>

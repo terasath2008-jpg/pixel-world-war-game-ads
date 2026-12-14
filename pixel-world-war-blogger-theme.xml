@@ -49,6 +49,7 @@ body#layout #bloggerHidden{display:block;background:#ffffff;padding:8px;margin-t
 <div id='pw-hidden'>
   <b:section class='pb-slot' id='pb-link' name='Direct Link (paste only the link)'></b:section>
   <b:section class='pb-slot' id='pb-scripts' name='Other ads: Popunder / Social Bar / In-Page Push'></b:section>
+  <b:section class='pb-slot' id='pb-firebase' name='Leaderboard: paste Firebase config'></b:section>
 </div>
 
 <div id='bloggerHidden'>
@@ -59,5 +60,40 @@ body#layout #bloggerHidden{display:block;background:#ffffff;padding:8px;margin-t
 
 <!-- ===== OTHER AD CODES (Adsterra or Monetag): paste the script code on the next line when you have it ===== -->
 
+<script type='text/javascript'><![CDATA[
+// Leaderboard settings: reads apiKey and databaseURL from the "Leaderboard: paste Firebase config" box
+// and sends them to the game frame. Nothing is sent when either value is missing.
+(function () {
+  var GAME_ORIGIN = 'https://terasath2008-jpg.github.io';
+  var frame = document.getElementById('pw-game');
+  var box = document.getElementById('pb-firebase');
+  if (!frame || !box) return;
+
+  function readSetting(text, name) {
+    var re = new RegExp("[\"']?" + name + "[\"']?\\s*:\\s*([\"'])([^\"']*)\\1");
+    var m = text.match(re);
+    return m ? m[2].trim() : '';
+  }
+
+  function sendConfig() {
+    var text = box.textContent || '';
+    var apiKey = readSetting(text, 'apiKey');
+    var databaseURL = readSetting(text, 'databaseURL');
+    if (!apiKey || !databaseURL || !frame.contentWindow) return;
+    frame.contentWindow.postMessage(
+      { type: 'pw-firebase-config', apiKey: apiKey, databaseURL: databaseURL },
+      GAME_ORIGIN
+    );
+  }
+
+  frame.addEventListener('load', sendConfig);
+  window.addEventListener('message', function (e) {
+    if (e.origin !== GAME_ORIGIN) return;
+    if (e.source !== frame.contentWindow) return;
+    if (!e.data || e.data.type !== 'pw-game-ready') return;
+    sendConfig();
+  });
+})();
+]]></script>
 </body>
 </html>

@@ -1,11 +1,26 @@
 {
   "rules": {
-    "leaderboard": {
-      ".indexOn": ["bestLandPct"],
+    "lb": {
+      ".read": true,
+      ".indexOn": ["s"],
       "$uid": {
-        ".read": true,
-        ".write": "auth != null && auth.uid == $uid",
-        ".validate": "newData.hasChildren(['displayName', 'bestLandPct']) && newData.child('displayName').isString() && newData.child('displayName').val().length >= 1 && newData.child('displayName').val().length <= 40 && newData.child('bestLandPct').isNumber() && newData.child('bestLandPct').val() > 0 && newData.child('bestLandPct').val() <= 100"
+        ".write": "auth != null && auth.uid === $uid",
+        ".validate": "newData.hasChildren(['n', 's'])",
+        "n": {
+          ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 14"
+        },
+        "s": {
+          ".validate": "newData.isNumber() && newData.val() > 0 && newData.val() <= 100"
+        },
+        "nat": {
+          ".validate": "newData.isString() && newData.val().length <= 64"
+        },
+        "nc": {
+          ".validate": "newData.isString() && newData.val().length <= 4"
+        },
+        "$other": {
+          ".validate": false
+        }
       }
     }
   }
